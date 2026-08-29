@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Arena Shooter</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; background: #1a1a1a; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #hud {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      color: #00ff00;
+      font-size: 14px;
+      font-weight: bold;
+      text-shadow: 0 0 10px #00ff00;
+      z-index: 10;
+    }
+    #score {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      color: #ffff00;
+      font-size: 18px;
+      font-weight: bold;
+      text-shadow: 0 0 10px #ffff00;
+    }
+    #leaderboard {
+      position: absolute;
+      top: 80px;
+      right: 20px;
+      background: rgba(0, 0, 0, 0.8);
+      padding: 15px;
+      color: #00ff00;
+      font-size: 12px;
+      border: 2px solid #00ff00;
+      max-width: 200px;
+    }
+    .player-row {
+      margin: 5px 0;
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    #controls {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      color: #00ff00;
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.8);
+      padding: 10px;
+      border: 1px solid #00ff00;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div id="health">Health: 100</div>
+    <div id="damage">Damage: 10</div>
+    <div id="playerCount">Players: 1</div>
+  </div>
+  <div id="score">Score: 0</div>
+  <div id="leaderboard">
+    <div style="margin-bottom: 10px; border-bottom: 1px solid #00ff00; padding-bottom: 5px;">LEADERBOARD</div>
+    <div id="scores"></div>
+  </div>
+  <div id="controls">
+    WASD/Arrows: Move | MOUSE: Aim | CLICK: Shoot
+  </div>
+
+  <div id="welcomeModal" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.9); display: flex; align-items: center; justify-content: center; z-index: 1000;">
+    <div style="background: linear-gradient(135deg, #0f3460 0%, #1a1a2e 100%); padding: 40px; border: 3px solid #00ff00; border-radius: 10px; max-width: 500px; text-align: center; color: #00ff00; text-shadow: 0 0 10px #00ff00; font-family: Arial, sans-serif;">
+      <h1 style="font-size: 36px; margin-bottom: 20px; color: #ffff00;">⚔️ ARENA SHOOTER</h1>
+
+      <p style="font-size: 16px; line-height: 1.6; margin-bottom: 25px; color: #00ff00;">
+        Battle other players in a 3D arena. Eliminate your enemies to earn points and dominate the leaderboard!
+      </p>
+
+      <div style="background: rgba(0, 0, 0, 0.5); padding: 20px; border-radius: 5px; margin-bottom: 20px; text-align: left;">
+        <h3 style="color: #ffff00; margin-bottom: 10px;">🎮 HOW TO PLAY</h3>
+        <div style="font-size: 14px; line-height: 1.8;">
+          <div>📍 <strong>Move</strong>: WASD or Arrow Keys</div>
+          <div>🎯 <strong>Aim</strong>: Move your mouse</div>
+          <div>🔫 <strong>Shoot</strong>: Left Click</div>
+          <div style="margin-top: 10px;">💥 <strong>Eliminate players</strong> = +10 Points</div>
+          <div>❤️ <strong>Stay alive</strong> = Stay competitive</div>
+        </div>
+      </div>
+
+      <div style="background: rgba(0, 0, 0, 0.5); padding: 20px; border-radius: 5px; margin-bottom: 25px; text-align: left;">
+        <h3 style="color: #ffff00; margin-bottom: 10px;">⭐ POWER-UPS</h3>
+        <div style="font-size: 14px; line-height: 1.8;">
+          <div>🟢 <strong>Green</strong>: +30 Health</div>
+          <div>🔴 <strong>Red</strong>: +5 Damage</div>
+          <div>🔵 <strong>Blue</strong>: +0.2 Speed</div>
+        </div>
+      </div>
+
+      <button onclick="document.getElementById('welcomeModal').style.display='none'" style="background: linear-gradient(135deg, #00ff00 0%, #00cc00 100%); color: #000; padding: 12px 40px; font-size: 16px; font-weight: bold; border: none; border-radius: 5px; cursor: pointer; transition: transform 0.2s;">
+        START PLAYING
+      </button>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+
+  <script>
+    const socket = io();
+    let scene, camera, renderer;
+    let players = {};
+    let bullets = [];
+    let powerUps = {};
+    let playerId;
+    let myPlayer;
+    let keys = {};
+    let mouseX = 0, mouseY = 0;
+
+    function init() {
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0a0a0a);
+      scene.fog = new THREE.Fog(0x0a0a0a, 300, 500);
+
+      camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 10000);
+      camera.position.z = 30;
+
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      document.body.appendChild(renderer.domElement);
+
+      // Lighting
+      const ambientLight = new THREE.AmbientLight(0x444444);
+      scene.add(ambientLight);
+
+      const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      directionalLight.position.set(50, 50, 50);
+      directionalLight.castShadow = true;
+      directionalLight.shadow.mapSize.width = 2048;
+      directionalLight.shadow.mapSize.height = 2048;
+      scene.add(directionalLight);
+
+      // Arena floor
+      const floorGeometry = new THREE.PlaneGeometry(100, 100);
+      const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x1a1a2e });
+      const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      // Arena walls
+      const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x0f3460 });
+      const wallGeometry = new THREE.BoxGeometry(2, 50, 100);
+      const wall1 = new THREE.Mesh(wallGeometry, wallMaterial);
+      wall1.position.x = -51;
+      scene.add(wall1);
+      const wall2 = new THREE.Mesh(wallGeometry, wallMaterial);
+      wall2.position.x = 51;
+      scene.add(wall2);
+      const wallGeometry2 = new THREE.BoxGeometry(100, 2, 100);
+      const wall3 = new THREE.Mesh(wallGeometry2, wallMaterial);
+      wall3.position.y = -51;
+      scene.add(wall3);
+      const wall4 = new THREE.Mesh(wallGeometry2, wallMaterial);
+      wall4.position.y = 51;
+      scene.add(wall4);
+
+      // Input handling
+      window.addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+      window.addEventListener('mousemove', (e) => {
+        mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+        mouseY = -(e.clientY / window.innerHeight) * 2 + 1;
+      });
+      window.addEventListener('click', () => { shoot(); });
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      animate();
+    }
+
+    function createPlayerMesh(color = 0xff0000) {
+      const geometry = new THREE.ConeGeometry(1, 2, 8);
+      const material = new THREE.MeshStandardMaterial({ color });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function updatePlayers(playerList) {
+      const playerIds = new Set(playerList.map(p => p.id));
+
+      // Remove disconnected players
+      Object.keys(players).forEach(id => {
+        if (!playerIds.has(id)) {
+          scene.remove(players[id].mesh);
+          delete players[id];
+        }
+      });
+
+      // Update/create players
+      playerList.forEach(player => {
+        if (!players[player.id]) {
+          const color = player.id === playerId ? 0x00ff00 : 0xff0000;
+          const mesh = createPlayerMesh(color);
+          scene.add(mesh);
+          players[player.id] = { mesh, data: player };
+        }
+
+        const p = players[player.id];
+        p.data = player;
+        p.mesh.position.x = player.x;
+        p.mesh.position.y = player.y;
+        p.mesh.position.z = 0;
+
+        if (player.id === playerId) {
+          camera.position.x = player.x;
+          camera.position.y = player.y;
+          myPlayer = player;
+        }
+      });
+    }
+
+    function updateBullets(bulletList) {
+      // Remove old bullets
+      bullets.forEach(b => scene.remove(b.mesh));
+      bullets = [];
+
+      // Create new bullets
+      bulletList.forEach(bullet => {
+        const geometry = new THREE.SphereGeometry(0.2, 8, 8);
+        const material = new THREE.MeshStandardMaterial({ color: 0xffff00, emissive: 0xffff00 });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(bullet.x, bullet.y, 0);
+        scene.add(mesh);
+        bullets.push({ mesh, data: bullet });
+      });
+    }
+
+    function updatePowerUps(powerUpList) {
+      // Remove old power-ups
+      Object.values(powerUps).forEach(p => scene.remove(p.mesh));
+      powerUps = {};
+
+      // Create new power-ups
+      powerUpList.forEach(powerUp => {
+        const colors = { health: 0x00ff00, damage: 0xff0000, speed: 0x0088ff };
+        const geometry = new THREE.OctahedronGeometry(0.7);
+        const material = new THREE.MeshStandardMaterial({ color: colors[powerUp.type], emissive: colors[powerUp.type] });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(powerUp.x, powerUp.y, 0);
+        scene.add(mesh);
+        powerUps[powerUp.id] = { mesh, data: powerUp };
+      });
+    }
+
+    function shoot() {
+      if (!myPlayer) return;
+      const dx = mouseX;
+      const dy = mouseY;
+      const len = Math.sqrt(dx * dx + dy * dy);
+      socket.emit('shoot', { vx: dx / len, vy: dy / len });
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      // Handle movement input
+      const moveData = { vx: 0, vy: 0 };
+      if (keys['w'] || keys['arrowup']) moveData.vy = 1;
+      if (keys['s'] || keys['arrowdown']) moveData.vy = -1;
+      if (keys['a'] || keys['arrowleft']) moveData.vx = -1;
+      if (keys['d'] || keys['arrowright']) moveData.vx = 1;
+      socket.emit('move', moveData);
+
+      renderer.render(scene, camera);
+    }
+
+    socket.on('init', (data) => {
+      playerId = data.playerId;
+      updatePlayers(data.players);
+      updateBullets(data.bullets);
+      updatePowerUps(data.powerUps);
+    });
+
+    socket.on('gameState', (data) => {
+      updatePlayers(data.players);
+      updateBullets(data.bullets);
+      updatePowerUps(data.powerUps);
+
+      if (myPlayer) {
+        document.getElementById('health').textContent = `Health: ${Math.max(0, myPlayer.health).toFixed(0)}`;
+        document.getElementById('damage').textContent = `Damage: ${(myPlayer.damage || 10).toFixed(0)}`;
+        document.getElementById('score').textContent = `Score: ${myPlayer.score}`;
+      }
+
+      const sorted = data.players.sort((a, b) => b.score - a.score).slice(0, 5);
+      document.getElementById('scores').innerHTML = sorted
+        .map((p, i) => `<div class="player-row"><span>${i + 1}. ${p.name}</span><span>${p.score}</span></div>`)
+        .join('');
+
+      document.getElementById('playerCount').textContent = `Players: ${data.players.length}`;
+    });
+
+    socket.on('playerJoined', (player) => {
+      const mesh = createPlayerMesh(0xff0000);
+      scene.add(mesh);
+      players[player.id] = { mesh, data: player };
+    });
+
+    socket.on('playerLeft', (id) => {
+      if (players[id]) {
+        scene.remove(players[id].mesh);
+        delete players[id];
+      }
+    });
+
+    socket.on('playerKilled', (data) => {
+      if (data.killedId === playerId) {
+        console.log('You were eliminated!');
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>
